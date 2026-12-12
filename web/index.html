@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Labyrinth Protocol — Ariadne thread demo (in-browser simulation)</title>
+<meta name="description" content="In-browser simulation of maze routing with breadcrumbs, an Ariadne thread, backtracking, and a minotaur that moves walls.">
+<style>
+  :root {
+    --ink: #23202b;
+    --paper: #f7f1de;
+    --card: #fffdf4;
+    --accent: #c2183f;
+    --muted: #5c5648;
+    --line: #d8cba6;
+    --focus: #2456a6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.5;
+  }
+  header, main, footer { max-width: 1080px; margin: 0 auto; padding: 1rem 1.25rem; }
+  header { padding-top: 2rem; }
+  h1 {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: clamp(1.9rem, 5vw, 3rem);
+    margin: 0 0 0.25rem;
+    letter-spacing: 0.01em;
+  }
+  .tagline { font-size: 1.05rem; margin: 0 0 0.75rem; }
+  .honest-label {
+    border: 2px solid var(--accent);
+    background: var(--card);
+    border-radius: 10px;
+    padding: 0.75rem 1rem;
+    font-weight: 600;
+  }
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    gap: 1.25rem;
+    align-items: start;
+  }
+  .panel {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 1rem;
+  }
+  canvas#maze {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 6px;
+    background: #fffdf4;
+  }
+  #loading { font-weight: 700; padding: 2rem 1rem; text-align: center; }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    align-items: end;
+    margin: 1rem 0 0.5rem;
+  }
+  button, select {
+    font: inherit;
+    border-radius: 8px;
+    border: 2px solid var(--ink);
+    background: var(--card);
+    color: var(--ink);
+    padding: 0.45rem 0.9rem;
+    cursor: pointer;
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button:hover:not(:disabled), select:hover { filter: brightness(0.96); }
+  :focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: 2px;
+  }
+  label { display: grid; gap: 0.2rem; font-weight: 600; font-size: 0.92rem; }
+  #status { min-height: 3em; margin: 0.5rem 0 0.25rem; }
+  #outcome { font-weight: 800; margin: 0.25rem 0; }
+  #seed-label { color: var(--muted); margin: 0.25rem 0; font-size: 0.92rem; }
+  h2 { font-size: 1.15rem; margin: 0 0 0.6rem; }
+  dl.counters { margin: 0; display: grid; gap: 0.55rem; }
+  dl.counters div { border-bottom: 1px solid var(--line); padding-bottom: 0.45rem; }
+  dt { font-weight: 700; }
+  dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+  .legend { margin: 0.75rem 0 0; padding-left: 1.2rem; }
+  .legend li { margin: 0.3rem 0; }
+  .swatch {
+    display: inline-block;
+    width: 1.4em;
+    height: 0.35em;
+    vertical-align: middle;
+    margin-right: 0.4em;
+    border-radius: 2px;
+  }
+  kbd {
+    background: var(--ink);
+    color: #fff;
+    border-radius: 4px;
+    padding: 0.05em 0.4em;
+    font-family: inherit;
+    font-size: 0.9em;
+  }
+  .keys { color: var(--muted); font-size: 0.94rem; }
+  footer { color: var(--muted); font-size: 0.94rem; padding-bottom: 2.5rem; }
+  @media (max-width: 820px) {
+    .layout { grid-template-columns: minmax(0, 1fr); }
+    header, main, footer { padding-left: 0.9rem; padding-right: 0.9rem; }
+    .controls button, .controls label { flex: 1 1 42%; }
+    .controls select { width: 100%; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation: none !important;
+      transition: none !important;
+      scroll-behavior: auto !important;
+    }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Labyrinth Protocol</h1>
+  <p class="tagline">A request enters a maze without a global map, leaves breadcrumbs,
+  keeps an Ariadne thread back to the entrance, backtracks from dead ends — while a
+  minotaur moves the walls.</p>
+  <p class="honest-label">In-browser simulation: this page mirrors the core rules
+  (local exploration, breadcrumbs, thread, backtracking, scheduled wall moves) but is
+  not byte-identical to the Python implementation, and it produces no benchmark
+  numbers. Thread tension is a modelled cost signal, not physical force.</p>
+</header>
+
+<main>
+  <div class="layout">
+    <section class="panel" aria-labelledby="maze-heading">
+      <h2 id="maze-heading">The labyrinth</h2>
+      <p id="loading" role="status">Loading simulation…</p>
+      <noscript><p>JavaScript is off, so the simulation cannot run. The rules it would
+      show: explore locally, leave breadcrumbs, keep a thread to the entrance,
+      backtrack from dead ends, and cope with walls that move.</p></noscript>
+      <canvas id="maze" width="840" height="600" role="img"
+        aria-label="Maze grid. S marks the entrance at the top left, G marks the goal at the bottom right. A red line is the Ariadne thread, amber dots are breadcrumbs, a black dot is the current position, a purple X marks the last dead end, and highlighted walls were just moved by the minotaur or shifting walls. The status text below states every move in words."></canvas>
+
+      <div class="controls">
+        <button id="step-btn" type="button">Step</button>
+        <button id="run-btn" type="button" class="primary" aria-pressed="false">Run</button>
+        <button id="reset-btn" type="button">Reset</button>
+        <button id="new-maze-btn" type="button">New maze</button>
+        <label for="scenario">Scenario
+          <select id="scenario">
+            <option value="static">Static — walls never move</option>
+            <option value="shifting">Shifting — walls toggle on a schedule</option>
+            <option value="minotaur" selected>Minotaur — walls close on the initial route</option>
+          </select>
+        </label>
+        <label for="speed">Speed
+          <select id="speed">
+            <option value="600">Slow</option>
+            <option value="300">Calm</option>
+            <option value="140" selected>Normal</option>
+            <option value="50">Fast</option>
+          </select>
+        </label>
+      </div>
+
+      <p id="seed-label">Maze seed — · scenario: minotaur</p>
+      <p id="outcome">Outcome: still exploring</p>
+      <p id="status" role="status" aria-live="polite">At the entrance. Press Step or Run.</p>
+      <p id="reduced-motion-note" hidden>Reduced motion is on: stepping is kept at a
+      calm pace and nothing animates. Step still moves one cell at a time.</p>
+      <p class="keys">Keyboard: <kbd>Space</kbd> run / pause · <kbd>→</kbd> or
+      <kbd>N</kbd> step · <kbd>R</kbd> reset · <kbd>M</kbd> new maze.</p>
+
+      <h2>How to read it</h2>
+      <ul class="legend">
+        <li><strong>S</strong> is the entrance, <strong>G</strong> is the goal; the black
+        dot is the current position.</li>
+        <li><span class="swatch" style="background:#c2183f"></span>The red line is the
+        Ariadne thread back toward the entrance. A dashed red segment means a moved
+        wall cut the thread there.</li>
+        <li>Amber dots are breadcrumbs; bigger dots were revisited more often.</li>
+        <li>A purple <strong>X</strong> marks the last dead end the agent backtracked from.</li>
+        <li><span class="swatch" style="background:#d81b9a"></span>A magenta wall was just
+        closed; <span class="swatch" style="background:#1e7d46"></span>a dashed green
+        line is a wall that just opened. The status text also says each move in words.</li>
+      </ul>
+    </section>
+
+    <aside class="panel" aria-labelledby="counters-heading">
+      <h2 id="counters-heading">Counters, in words</h2>
+      <dl class="counters">
+        <div><dt>Steps (moves, including backtracking)</dt><dd id="counter-steps">0</dd></div>
+        <div><dt>Backtracks</dt><dd id="counter-backtracks">0</dd></div>
+        <div><dt>Dead ends found</dt><dd id="counter-dead-ends">0</dd></div>
+        <div><dt>Breadcrumbs written</dt><dd id="counter-breadcrumbs">0</dd></div>
+        <div><dt>Breadcrumb reads (modelled messages)</dt><dd id="counter-breadcrumb-reads">0</dd></div>
+        <div><dt>Thread length</dt><dd id="counter-thread">0 edges</dd></div>
+        <div><dt>Thread tension</dt><dd id="counter-tension">0.00</dd></div>
+        <div><dt>Walls moved</dt><dd id="counter-walls">0</dd></div>
+        <div><dt>Cells visited</dt><dd id="counter-visited">0</dd></div>
+        <div><dt>Initial shortest route</dt><dd id="counter-initial">—</dd></div>
+      </dl>
+      <h2 style="margin-top:1.2rem">The local rule</h2>
+      <p>The agent knows only its current cell, which neighbouring passages are open,
+      its thread, breadcrumb counts, and a compass bearing toward the goal. It moves
+      forward only into neighbours with no breadcrumbs yet, preferring those closer to
+      the goal. When every forward passage already carries breadcrumbs — a dead end or
+      an exhausted branch — it backtracks along the thread instead of re-entering
+      explored ground. It never crosses a closed wall and never teleports; if the
+      thread is cut and it must retreat, it fails as <em>blocked</em>, in words.</p>
+      <p>That rule has a real cost when walls move: a passage that opens into
+      already-explored ground is never re-entered, so a moved wall can strand the
+      agent even when a route exists on paper. The outcome says so rather than
+      hiding it.</p>
+      <p>Wall moves are scheduled before the run starts, so the minotaur is an
+      adversary with a fixed plan, not one reacting to this agent. Moved walls can
+      disconnect the goal — when that happens the outcome says so instead of hiding it.</p>
+    </aside>
+  </div>
+</main>
+
+<footer>
+  <p>Simulation only. Zero external resources: this page, its script, and nothing else.
+  Success means reaching the goal within the step budget; failure reasons are stated
+  as words — ok, unreachable, budget-exhausted, or blocked.</p>
+</footer>
+
+<script src="labyrinth.js"></script>
+</body>
+</html>
